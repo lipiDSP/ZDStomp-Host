@@ -207,6 +207,35 @@ private:
     }
     static void parseParametersFromBuffer(const std::vector<uint8_t>& b, const std::string& fxName, std::vector<ZdlParameter>& outParams) {
         size_t onOffPos = findTag(b, "OnOff");
+        if (onOffPos != std::string::npos &&
+            (onOffPos == 0 || b[onOffPos - 1] == 0) &&
+            onOffPos + 0x30 + 20 <= b.size() &&
+            b[onOffPos + 5] == 0 &&
+            readU32LE(b, onOffPos + 12) == 1 &&
+            readU32LE(b, onOffPos + 0x30 + 12) == 0xffffffffu) {
+            size_t added = 0;
+            for (size_t pos = onOffPos + 0x30; pos + 0x30 <= b.size() && outParams.size() < 9; pos += 0x30) {
+                if (b[pos] == 0) break;
+                std::string cand = readCleanAscii(b, pos, 11);
+                if (cand.empty()) break;
+                uint32_t maxU = readU32LE(b, pos + 12);
+                if (maxU == 0xffffffffu) continue;
+                int32_t maxV = static_cast<int32_t>(maxU);
+                int32_t defV = static_cast<int32_t>(readU32LE(b, pos + 16));
+                if (maxV > 0 && maxV <= 3000 && defV >= 0 && defV <= maxV) {
+                    bool dup = false;
+                    std::string normCand = normalizeAlphaNum(cand);
+                    for (const auto& p : outParams) {
+                        if (normalizeAlphaNum(p.name) == normCand) { dup = true; break; }
+                    }
+                    if (!dup) {
+                        outParams.push_back(ZdlParameter(cand, maxV, 0, defV));
+                        added++;
+                    }
+                }
+            }
+            if (added > 0) return;
+        }
         size_t scanStart = (onOffPos != std::string::npos) ? (onOffPos + 5) : 0x80;
         for (size_t i = scanStart; i + 8 < b.size() && outParams.size() < 9; ++i) {
             if ((b[i] >= 'A' && b[i] <= 'Z') && (i == 0 || b[i - 1] == 0)) {

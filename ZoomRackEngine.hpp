@@ -1,11 +1,15 @@
 #include <fstream>
 #pragma once
 #include "ZDLparser.hpp"
+#include "ZoomEffectDspBase.hpp"
+#include "TremoloZdlDSP.hpp"
 #include "QuadIrCab.hpp"
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cctype>
 #include <memory>
+#include <mutex>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -13,33 +17,6 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
-
-template <typename T>
-static inline T clampVal(T v, T lo, T hi) {
-    return (v < lo) ? lo : ((v > hi) ? hi : v);
-}
-
-static inline std::string toUpperStr(std::string s) {
-    for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    return s;
-}
-
-class IZoomEffectDSP {
-public:
-    virtual ~IZoomEffectDSP() = default;
-    virtual void prepare(double sampleRate) = 0;
-    virtual void reset() = 0;
-    virtual void setParameter(int index, int32_t value) = 0;
-    virtual void process(float* left, float* right, int numSamples) = 0;
-};
-
-class BypassEffectDSP : public IZoomEffectDSP {
-public:
-    void prepare(double) override {}
-    void reset() override {}
-    void setParameter(int, int32_t) override {}
-    void process(float*, float*, int) override {}
-};
 
 // Univerzális ZDL DSP motor, amely a ZDL fájl paraméterei és neve alapján
 // valós idejű erősítő/drive, EQ, vibrato/chorus/tremolo és delay/reverb feldolgozást végez.
@@ -78,6 +55,11 @@ public:
                           ename.find("MOD") != std::string::npos ||
                           ename.find("CE-") != std::string::npos ||
                           ename.find("CLONE") != std::string::npos);
+        fIsPureTremolo = (ename.find("TREM") != std::string::npos &&
+                          ename.find("CHOR") == std::string::npos &&
+                          ename.find("VIBR") == std::string::npos &&
+                          ename.find("FLANG") == std::string::npos &&
+                          ename.find("PHAS") == std::string::npos);
 
         fHasDelay = (ename.find("DELAY") != std::string::npos || ename.find("ECHO") != std::string::npos || ename.find("TAPE") != std::string::npos);
         fHasReverb = (ename.find("CHAMB") != std::string::npos || ename.find("CHURCH") != std::string::npos || ename.find("ARENA") != std::string::npos || ename.find("CAVE") != std::string::npos || ename.find("AIR") != std::string::npos || ename.find("EARLY") != std::string::npos || ename.find("TILED") != std::string::npos || ename.find("MODRV") != std::string::npos || ename.find("SPACE") != std::string::npos ||
@@ -241,12 +223,20 @@ public:
             fDelayR[fWritePos] = sigR + (fHasDelay ? delayedL * feedback : 0.0f);
 
             if (fHasModulation && fModDepth > 0.01f) {
-                float modL = readInterp(fDelayL, fWritePos - (modDelayBase + lfoL * modDelaySwing));
-                float modR = readInterp(fDelayR, fWritePos - (modDelayBase + lfoR * modDelaySwing));
-                // Tremolo + Pitch/Chorus vibrato kombináció (pl. FD VIBRO-hoz)
-                float trem = 1.0f - (fModDepth * 0.35f * (0.5f + 0.5f * lfoL));
-                sigL = (sigL * (1.0f - fModDepth * 0.6f) + modL * (fModDepth * 0.6f)) * trem;
-                sigR = (sigR * (1.0f - fModDepth * 0.6f) + modR * (fModDepth * 0.6f)) * trem;
+                if (fIsPureTremolo) {
+                    float tremDepth = clampVal(fModDepth, 0.0f, 0.95f);
+                    float tremL = 1.0f - tremDepth * (0.5f + 0.5f * lfoL);
+                    float tremR = 1.0f - tremDepth * (0.5f + 0.5f * lfoR);
+                    sigL *= tremL;
+                    sigR *= tremR;
+                } else {
+                    float modL = readInterp(fDelayL, fWritePos - (modDelayBase + lfoL * modDelaySwing));
+                    float modR = readInterp(fDelayR, fWritePos - (modDelayBase + lfoR * modDelaySwing));
+                    // Tremolo + Pitch/Chorus vibrato kombináció (pl. FD VIBRO-hoz)
+                    float trem = 1.0f - (fModDepth * 0.35f * (0.5f + 0.5f * lfoL));
+                    sigL = (sigL * (1.0f - fModDepth * 0.6f) + modL * (fModDepth * 0.6f)) * trem;
+                    sigR = (sigR * (1.0f - fModDepth * 0.6f) + modR * (fModDepth * 0.6f)) * trem;
+                }
             }
 
             if (fHasDelay) {
@@ -371,6 +361,7 @@ private:
 
     bool fHasAmpOrDrive = false;
     bool fHasModulation = false;
+    bool fIsPureTremolo = false;
     bool fHasDelay = false;
     bool fHasReverb = false;
     bool fHasGate = false;
@@ -409,22 +400,38 @@ public:
     }
 
     void prepare(double sampleRate) {
+        std::lock_guard<std::mutex> lock(fMutex);
         fSampleRate = sampleRate;
         fCab.prepare(sampleRate);
+        if (fBufAL.size() < 4096) {
+            fBufAL.resize(4096); fBufAR.resize(4096);
+            fBufBL.resize(4096); fBufBR.resize(4096);
+        }
         for (auto& slot : fSlots) {
             if (slot.dsp) slot.dsp->prepare(sampleRate);
         }
     }
 
+    void setTempoBpm(float bpm) {
+        float clamped = (bpm >= 40.0f && bpm <= 250.0f) ? bpm : 120.0f;
+        fTempoBpm.store(clamped, std::memory_order_relaxed);
+    }
+
     void clearSlot(int slotIndex) {
         if (slotIndex < 0 || slotIndex >= kMaxSlots) return;
-        auto& slot = fSlots[slotIndex];
-        slot.enabled = false;
-        slot.zdlPath.clear();
-        slot.metadata = ZdlEffectMetadata{};
-        slot.currentValues.clear();
-        slot.dsp = std::unique_ptr<IZoomEffectDSP>(new BypassEffectDSP());
-        slot.dsp->prepare(fSampleRate);
+        std::unique_ptr<IZoomEffectDSP> newDsp(new BypassEffectDSP());
+        std::unique_ptr<IZoomEffectDSP> oldDsp;
+        {
+            std::lock_guard<std::mutex> lock(fMutex);
+            newDsp->prepare(fSampleRate);
+            auto& slot = fSlots[slotIndex];
+            slot.enabled = false;
+            slot.zdlPath.clear();
+            slot.metadata = ZdlEffectMetadata{};
+            slot.currentValues.clear();
+            oldDsp = std::move(slot.dsp);
+            slot.dsp = std::move(newDsp);
+        }
     }
 
     bool loadZdlIntoSlot(int slotIndex, const std::string& zdlPath) {
@@ -437,22 +444,39 @@ public:
         ZdlEffectMetadata meta = ZdlParser::parseFile(zdlPath);
         if (!meta.valid) return false;
 
-        auto& slot = fSlots[slotIndex];
-        slot.zdlPath  = zdlPath;
-        slot.metadata = meta;
-        slot.enabled  = true;
-        slot.dsp      = std::unique_ptr<IZoomEffectDSP>(new UniversalZdlDSP(meta));
-        slot.dsp->prepare(fSampleRate);
-
-        slot.currentValues.resize(meta.parameters.size());
+        std::unique_ptr<IZoomEffectDSP> newDsp = createDspForEffect(meta);
+        std::vector<int32_t> initValues(meta.parameters.size());
+        double sr = 44100.0;
+        {
+            std::lock_guard<std::mutex> lock(fMutex);
+            sr = fSampleRate;
+        }
+        newDsp->prepare(sr);
+        newDsp->setTempoBpm(fTempoBpm.load(std::memory_order_relaxed));
         for (size_t i = 0; i < meta.parameters.size(); ++i) {
-            slot.currentValues[i] = meta.parameters[i].defaultVal;
-            slot.dsp->setParameter(static_cast<int>(i), slot.currentValues[i]);
+            initValues[i] = meta.parameters[i].defaultVal;
+            newDsp->setParameter(static_cast<int>(i), initValues[i]);
+        }
+
+        std::unique_ptr<IZoomEffectDSP> oldDsp;
+        {
+            std::lock_guard<std::mutex> lock(fMutex);
+            if (fSampleRate != sr) {
+                newDsp->prepare(fSampleRate);
+            }
+            auto& slot = fSlots[slotIndex];
+            slot.zdlPath  = zdlPath;
+            slot.metadata = std::move(meta);
+            slot.enabled  = true;
+            slot.currentValues = std::move(initValues);
+            oldDsp = std::move(slot.dsp);
+            slot.dsp = std::move(newDsp);
         }
         return true;
     }
 
     void setSlotNormalizedParameter(int slotIndex, int paramIndex, float norm0to100) {
+        std::lock_guard<std::mutex> lock(fMutex);
         if (slotIndex < 0 || slotIndex >= kMaxSlots) return;
         auto& slot = fSlots[slotIndex];
         if (paramIndex < 0 || paramIndex >= static_cast<int>(slot.currentValues.size())) return;
@@ -460,37 +484,48 @@ public:
         const auto& pMeta = slot.metadata.parameters[paramIndex];
         float ratio = clampVal(norm0to100 / 100.0f, 0.0f, 1.0f);
         int32_t val = pMeta.minVal + static_cast<int32_t>(std::round(ratio * (pMeta.maxVal - pMeta.minVal)));
-        setSlotParameter(slotIndex, paramIndex, val);
+        setSlotParameterLocked(slot, paramIndex, val);
     }
 
     void setSlotParameter(int slotIndex, int paramIndex, int32_t value) {
+        std::lock_guard<std::mutex> lock(fMutex);
         if (slotIndex < 0 || slotIndex >= kMaxSlots) return;
         auto& slot = fSlots[slotIndex];
         if (paramIndex < 0 || paramIndex >= static_cast<int>(slot.currentValues.size())) return;
-
-        const auto& pMeta = slot.metadata.parameters[paramIndex];
-        int32_t clamped = clampVal(value, pMeta.minVal, pMeta.maxVal);
-        slot.currentValues[paramIndex] = clamped;
-        if (slot.dsp) slot.dsp->setParameter(paramIndex, clamped);
+        setSlotParameterLocked(slot, paramIndex, value);
     }
 
     void setSlotEnabled(int slotIndex, bool enabled) {
+        std::lock_guard<std::mutex> lock(fMutex);
         if (slotIndex >= 0 && slotIndex < kMaxSlots) {
             fSlots[slotIndex].enabled = enabled;
         }
     }
 
     void processBlock(float* left, float* right, int numSamples, bool dualMode = false, float abMix0to100 = 50.0f) {
+        std::unique_lock<std::mutex> lock(fMutex, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            fCab.process(left, right, numSamples);
+            return;
+        }
+        const float bpm = fTempoBpm.load(std::memory_order_relaxed);
+        auto runSlot = [&](ZoomSlot& slot, float* chL, float* chR) {
+            if (slot.enabled && slot.dsp) {
+                slot.dsp->setTempoBpm(bpm);
+                slot.dsp->process(chL, chR, numSamples);
+            }
+        };
+
         if (!dualMode) {
             for (auto& slot : fSlots) {
-                if (slot.enabled && slot.dsp) slot.dsp->process(left, right, numSamples);
+                runSlot(slot, left, right);
             }
             fCab.process(left, right, numSamples);
             return;
         }
         // Slot 1..5 (index 0..4): Közös Pre-FX szekció
         for (int i = 0; i < 5; ++i) {
-            if (fSlots[i].enabled && fSlots[i].dsp) fSlots[i].dsp->process(left, right, numSamples);
+            runSlot(fSlots[i], left, right);
         }
         if (static_cast<int>(fBufAL.size()) < numSamples) {
             fBufAL.resize(numSamples); fBufAR.resize(numSamples);
@@ -502,11 +537,11 @@ public:
         std::copy(right, right + numSamples, fBufBR.begin());
         // Slot 6..10 (index 5..9): Chain A
         for (int i = 5; i < 10; ++i) {
-            if (fSlots[i].enabled && fSlots[i].dsp) fSlots[i].dsp->process(fBufAL.data(), fBufAR.data(), numSamples);
+            runSlot(fSlots[i], fBufAL.data(), fBufAR.data());
         }
         // Slot 11..15 (index 10..14): Chain B
         for (int i = 10; i < kMaxSlots; ++i) {
-            if (fSlots[i].enabled && fSlots[i].dsp) fSlots[i].dsp->process(fBufBL.data(), fBufBR.data(), numSamples);
+            runSlot(fSlots[i], fBufBL.data(), fBufBR.data());
         }
         float mix = clampVal(abMix0to100 / 100.0f, 0.0f, 1.0f);
         float gainA = (mix <= 0.5f) ? 1.0f : (1.0f - (mix - 0.5f) * 2.0f);
@@ -522,6 +557,47 @@ public:
     const ZoomSlot& getSlot(int slotIndex) const { return fSlots[slotIndex]; }
 
 private:
+    static bool isTremoloEffect(const ZdlEffectMetadata& meta) {
+        std::string ename = toUpperStr(meta.effectName);
+        if (ename.find("CHOR") != std::string::npos ||
+            ename.find("VIBR") != std::string::npos ||
+            ename.find("FLANG") != std::string::npos ||
+            ename.find("PHAS") != std::string::npos ||
+            ename.find("DELAY") != std::string::npos ||
+            ename.find("REV") != std::string::npos) {
+            return false;
+        }
+        if (ename.find("TREM") != std::string::npos ||
+            ename.find("MONK") != std::string::npos ||
+            ename.find("BILLOW") != std::string::npos) {
+            return true;
+        }
+        bool hasRate = false, hasDepth = false, hasTremShape = false;
+        for (const auto& pm : meta.parameters) {
+            std::string pn = toUpperStr(pm.name);
+            if (pn.find("SPEED") != std::string::npos || pn.find("RATE") != std::string::npos) hasRate = true;
+            else if (pn.find("DEPTH") != std::string::npos) hasDepth = true;
+            else if (pn.find("WAVE") != std::string::npos || pn.find("SYNC") != std::string::npos) hasTremShape = true;
+        }
+        return hasRate && hasDepth && hasTremShape;
+    }
+
+    static std::unique_ptr<IZoomEffectDSP> createDspForEffect(const ZdlEffectMetadata& meta) {
+        if (isTremoloEffect(meta)) {
+            return std::unique_ptr<IZoomEffectDSP>(new TremoloZdlDSP(meta));
+        }
+        return std::unique_ptr<IZoomEffectDSP>(new UniversalZdlDSP(meta));
+    }
+
+    static void setSlotParameterLocked(ZoomSlot& slot, int paramIndex, int32_t value) {
+        const auto& pMeta = slot.metadata.parameters[paramIndex];
+        int32_t clamped = clampVal(value, pMeta.minVal, pMeta.maxVal);
+        slot.currentValues[paramIndex] = clamped;
+        if (slot.dsp) slot.dsp->setParameter(paramIndex, clamped);
+    }
+
+    mutable std::mutex fMutex;
+    std::atomic<float> fTempoBpm{120.0f};
     double fSampleRate = 44100.0;
     QuadIrCabEngine fCab;
     std::array<ZoomSlot, kMaxSlots> fSlots;

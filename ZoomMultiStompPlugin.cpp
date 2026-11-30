@@ -223,14 +223,14 @@ protected:
     }
 
     void setParameterValue(uint32_t index, float value) override {
-        if (index < kTotalParameters) fParamValues[index] = value;
+        if (index >= kTotalParameters) return;
+        fParamValues[index] = value;
         if (index == kParamCabEnabled) { fEngine.getCab().setEnabled(value > 0.5f); return; }
         if (index >= kParamCabParams && index < kParamCabParams + 16) {
             uint32_t sub = index - kParamCabParams;
             fEngine.getCab().setChannelParam(static_cast<int>(sub / 4), static_cast<int>(sub % 4), value);
             return;
         }
-        fParamValues[index] = value;
 
         if (index == kParamMidiLearn) {
             int raw = static_cast<int>(std::round(value));
@@ -433,6 +433,11 @@ protected:
             return;
         }
         if (fParamValues[0] <= 0.5f) {
+            const TimePosition& tp = getTimePosition();
+            const float bpm = (tp.bbt.valid && tp.bbt.beatsPerMinute >= 40.0 && tp.bbt.beatsPerMinute <= 250.0)
+                ? static_cast<float>(tp.bbt.beatsPerMinute)
+                : 120.0f;
+            fEngine.setTempoBpm(bpm);
             const bool dualOn = (fParamValues[kParamDualMode] > 0.5f);
             const float abMix = fParamValues[kParamDualMix];
             fEngine.processBlock(outL, outR, static_cast<int>(frames), dualOn, abMix);

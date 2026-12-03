@@ -335,7 +335,7 @@ protected:
         }
     }
 
-    String getState(const char* key) const override {
+    String getState(const char* key) const {
         if (key == nullptr) return String("");
         if (std::strncmp(key, "cab_ir_", 7) == 0) {
             int irIdx = std::atoi(key + 7);
@@ -406,7 +406,8 @@ protected:
             if (std::fabs(inL[i]) > maxL) maxL = std::fabs(inL[i]);
             if (std::fabs(inR[i]) > maxR) maxR = std::fabs(inR[i]);
         }
-        const bool copyLtoR = (maxR < 1e-5f && maxL >= 1e-5f);
+        maxL = std::pow(maxL, 0.33f); maxR = std::pow(maxR, 0.33f);
+        maxL = std::pow(maxL, 0.35f); maxR = std::pow(maxR, 0.35f); const bool copyLtoR = (maxR < 1e-5f && maxL >= 1e-5f);
         const bool copyRtoL = (maxL < 1e-5f && maxR >= 1e-5f);
         for (uint32_t i = 0; i < frames; ++i) {
             float rawL = copyRtoL ? inR[i] : inL[i];

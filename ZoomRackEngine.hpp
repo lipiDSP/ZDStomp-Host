@@ -166,6 +166,38 @@ public:
         const float outGain = fLevel * 1.8f;
 
         for (int i = 0; i < frames; ++i) {
+            // --- V4 LO-FI ENGINE (PRO) ---
+            if (fSampleRate < 0.99f) {
+                fShtPhase += (0.01f + fSampleRate * 0.99f);
+                if (fShtPhase >= 1.0f) { fShtPhase -= 1.0f; fShtL = chans[0][i]; fShtR = chans[1][i]; }
+                chans[0][i] = fShtL; chans[1][i] = fShtR;
+            }
+            if (fBits < 0.99f) {
+                float bit_depth = 5.0f + fBits * 19.0f; // 5 es 24 bit kozott finoman! Nincs nema csond!
+                float st = std::pow(2.0f, bit_depth);
+                chans[0][i] = std::round(chans[0][i] * st) / st;
+                chans[1][i] = std::round(chans[1][i] * st) / st;
+            }
+            if (fVinyl > 0.01f) {
+                fLcg = fLcg * 1664525 + 1013904223;
+                float nz = (static_cast<float>(fLcg) / 4294967295.0f) * 2.0f - 1.0f;
+                fVinylHiss = fVinylHiss * 0.8f + nz * 0.2f; // Meleg alap bugas
+                float hiss = fVinylHiss * fVinyl * 0.01f;
+                float crackle = 0.0f;
+                // Tűszerű pattanás (valószínűségszámítással!)
+                if ((fLcg & 0xFFFFF) < static_cast<uint32_t>(fVinyl * 1500.0f)) crackle = nz * fVinyl * 0.8f;
+                chans[0][i] += hiss + crackle; chans[1][i] += hiss + crackle;
+            }
+            // --- V8 PING-PONG & AUTO-PAN ENGINE ---
+            if (fPanWidth > 0.01f || fPingPong > 0.5f) {
+                float pRate = (fPingPong > 0.5f) ? (fSr / (echoSamples * 2.0f + 1.0f)) : (0.1f + fModRate * 8.0f);
+                float pDepth = (fPingPong > 0.5f) ? 0.9f : fPanWidth;
+                fPanPhase += pRate / fSr;
+                if (fPanPhase > 1.0f) fPanPhase -= 1.0f;
+                float panLfo = std::sin(fPanPhase * 6.283185f) * pDepth;
+                chans[0][i] *= (1.0f + panLfo * 0.8f);
+                chans[1][i] *= (1.0f - panLfo * 0.8f);
+            }
             fLfoPhase += lfoHz / fSr;
             if (fLfoPhase >= 1.0f) fLfoPhase -= 1.0f;
             const float lfoL = std::sin(2.0f * static_cast<float>(M_PI) * fLfoPhase);
@@ -291,6 +323,7 @@ private:
         fTube      = fNormParams[1];
         fLevel     = 0.7f;
         fTone      = 0.65f;
+        fBits=1.0f; fSampleRate=1.0f; fVinyl=0.0f; fPingPong=0.0f; fPanWidth=0.0f;
         fBass      = 0.5f;
         fMid       = 0.5f;
         fTreble    = 0.5f;
@@ -324,7 +357,7 @@ private:
             } else if (p.find("LEVEL") != std::string::npos || p.find("VOL") != std::string::npos ||
                        false) {
                 fLevel = v;
-            } else if (p.find("TONE") != std::string::npos || p.find("PRES") != std::string::npos ||
+            } else if (p.find("P-P") != std::string::npos) { fPingPong = v; } else if (p.find("WIDTH") != std::string::npos) { fPanWidth = v; } else if (p.find("BIT") != std::string::npos) { fBits = v; } else if (p.find("SMP") != std::string::npos) { fSampleRate = v; } else if (p.find("VINY") != std::string::npos) { fVinyl = v; } else if (p.find("TONE") != std::string::npos || p.find("DAMP") != std::string::npos || p.find("FLT") != std::string::npos || p.find("RESO") != std::string::npos || p.find("HC") != std::string::npos || p.find("PRES") != std::string::npos ||
                        p.find("CUT") != std::string::npos || p.find("HI-DMP") != std::string::npos) {
                 fTone = v;
             } else if (p.find("BASS") != std::string::npos || p.find("LOW") != std::string::npos ||
@@ -344,13 +377,13 @@ private:
                        p.find("PACE") != std::string::npos || p.find("FREQ") != std::string::npos) {
                 fModRate = v;
                 fHasModulation = true;
-            } else if (p.find("TIME") != std::string::npos || p.find("DECAY") != std::string::npos ||
-                       p.find("SIZE") != std::string::npos || p.find("PREDLY") != std::string::npos) {
+            } else if (p.find("TIME") != std::string::npos || p.find("DLY") != std::string::npos || p.find("DECAY") != std::string::npos || p.find("TAIL") != std::string::npos ||
+                       p.find("SIZE") != std::string::npos || p.find("PREDLY") != std::string::npos || p.find("PRED") != std::string::npos) {
                 if (p.find("PREDLY")!=std::string::npos) { fPreDelay = v; fHasReverb = true; } else if (fHasReverb || p.find("DECAY")!=std::string::npos || p.find("SIZE")!=std::string::npos) { fReverbDecay = v; fHasReverb = true; } else { fDelayTime = v; }
             } else if (p.find("F.B") != std::string::npos || p.find("FB") != std::string::npos ||
-                       p.find("FEED") != std::string::npos || p.find("TAIL") != std::string::npos) {
+                       p.find("FEED") != std::string::npos || p.find("F.B") != std::string::npos || p.find("TAIL") != std::string::npos) {
                 fDelayFb = v;
-            } else if (p.find("MIX") != std::string::npos || p.find("BAL") != std::string::npos ||
+            } else if (p.find("MIX") != std::string::npos || p.find("FXLVL") != std::string::npos || p.find("BLEND") != std::string::npos || p.find("DLYMX") != std::string::npos || p.find("BAL") != std::string::npos ||
                        p.find("DWEL") != std::string::npos) {
                 fWetMix = v;
             }
@@ -389,6 +422,8 @@ private:
     float fDelayL[kDelayBufSize]{}, fDelayR[kDelayBufSize]{};
     int   fWritePos = 0;
     float fLfoPhase = 0.0f;
+    float fBits=1.0f, fSampleRate=1.0f, fVinyl=0.0f, fShtL=0.0f, fShtR=0.0f, fShtPhase=0.0f, fVinylHiss=0.0f, fPingPong=0.0f, fPanWidth=0.0f, fPanPhase=0.0f;
+    uint32_t fLcg=1;
     float fLpTone[2]{}, fLowState[2]{}, fMidState[2]{}, fCabLp[2]{}, fCabHp[2]{}, fEnv[2]{};
 };
 
@@ -399,6 +434,9 @@ struct ZoomSlot {
     std::vector<int32_t> currentValues;
     std::unique_ptr<IZoomEffectDSP> dsp = std::unique_ptr<IZoomEffectDSP>(new BypassEffectDSP());
 };
+
+#include "ZoomModulationAdapter.inc"
+#include "ZoomDelayAdapter.inc"
 
 class ZoomRackEngine {
 public:
@@ -437,11 +475,22 @@ public:
         ZdlEffectMetadata meta = ZdlParser::parseFile(zdlPath);
         if (!meta.valid) return false;
 
+        std::string uName = meta.effectName;
+        for (auto& c : uName) c = std::toupper(static_cast<unsigned char>(c));
+        if (uName.find("CLONE") != std::string::npos && meta.parameters.size() > 0) { meta.parameters[0].maxVal = 100; }
         auto& slot = fSlots[slotIndex];
         slot.zdlPath  = zdlPath;
         slot.metadata = meta;
         slot.enabled  = true;
-        slot.dsp      = std::unique_ptr<IZoomEffectDSP>(new UniversalZdlDSP(meta));
+        std::string enCmp = meta.effectName;
+        for(auto& c: enCmp) c = std::toupper(static_cast<unsigned char>(c));
+        if (enCmp.find("CHORUS")!=std::string::npos || enCmp.find("CHOR")!=std::string::npos || enCmp.find("CHRS")!=std::string::npos || (enCmp.find("CHO")!=std::string::npos && enCmp.find("ECHO")==std::string::npos) || enCmp.find("MIRAGECH")!=std::string::npos || enCmp.find("CRN_")!=std::string::npos || enCmp.find("CLONE")!=std::string::npos || enCmp.find("FLANG")!=std::string::npos || enCmp.find("FLNGR")!=std::string::npos || enCmp.find("FLG")!=std::string::npos || enCmp.find("PHAS")!=std::string::npos || enCmp.find("PHS")!=std::string::npos || (enCmp.find("TREM")!=std::string::npos && enCmp.find("DLY")==std::string::npos && enCmp.find("DELAY")==std::string::npos) || enCmp.find("TRM")!=std::string::npos || enCmp.find("VIBR")!=std::string::npos) {
+            slot.dsp = std::unique_ptr<IZoomEffectDSP>(new ZdlModulationAdapterDSP(meta));
+        } else if (enCmp.find("DELAY")!=std::string::npos || enCmp.find("DLY")!=std::string::npos || enCmp.find("ANLG")!=std::string::npos || enCmp.find("REV")!=std::string::npos || enCmp.find("RVRS")!=std::string::npos || enCmp.find("DUAL")!=std::string::npos || enCmp.find("DYNA")!=std::string::npos || enCmp.find("ICE")!=std::string::npos || enCmp.find("TGHLDDLY")!=std::string::npos || enCmp.find("TGHLDDLY")!=std::string::npos || enCmp.find("DLY")!=std::string::npos || enCmp.find("ANLG")!=std::string::npos || enCmp.find("ECHO")!=std::string::npos || enCmp.find("TAPE")!=std::string::npos) {
+            slot.dsp = std::unique_ptr<IZoomEffectDSP>(new ZdlDelayAdapterDSP(meta));
+        } else {
+            slot.dsp = std::unique_ptr<IZoomEffectDSP>(new UniversalZdlDSP(meta));
+        }
         slot.dsp->prepare(fSampleRate);
 
         slot.currentValues.resize(meta.parameters.size());

@@ -36,6 +36,31 @@ public:
     static ZdlEffectMetadata parseFile(const std::string& filePath) {
         ZdlEffectMetadata meta;
         if (filePath.empty()) return meta;
+        {
+            std::string lp = filePath;
+            for (auto& c : lp) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (lp.size() >= 4 && lp.substr(lp.size() - 4) == ".nam") {
+                FILE* tf = openUtf8File(filePath);
+                if (!tf) return meta;
+                std::fclose(tf);
+                meta.valid = true;
+                meta.version = "NAM";
+                size_t slash = filePath.find_last_of("/\\");
+                std::string base = (slash == std::string::npos) ? filePath : filePath.substr(slash + 1);
+                if (base.size() >= 4) base = base.substr(0, base.size() - 4);
+                if (base.size() > 18) base = base.substr(0, 18);
+                meta.effectName = "NAM:" + base;
+                meta.parameters.push_back(ZdlParameter("INPUT", 100, 0, 50));
+                meta.parameters.push_back(ZdlParameter("GATE", 100, 0, 0));
+                meta.parameters.push_back(ZdlParameter("BASS", 100, 0, 50));
+                meta.parameters.push_back(ZdlParameter("MID", 100, 0, 50));
+                meta.parameters.push_back(ZdlParameter("TREBLE", 100, 0, 50));
+                meta.parameters.push_back(ZdlParameter("PRESENCE", 100, 0, 50));
+                meta.parameters.push_back(ZdlParameter("OUTPUT", 100, 0, 50));
+                meta.parameters.push_back(ZdlParameter("MIX", 100, 0, 100));
+                return meta;
+            }
+        }
         FILE* fp = openUtf8File(filePath);
         if (!fp) return meta;
         std::fseek(fp, 0, SEEK_END);

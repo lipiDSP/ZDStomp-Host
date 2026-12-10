@@ -1,6 +1,7 @@
 #include <fstream>
 #pragma once
 #include "ZDLparser.hpp"
+#include <mutex>
 #include "QuadIrCab.hpp"
 #include <array>
 #include <cmath>
@@ -32,6 +33,7 @@ public:
     virtual void setParameter(int index, int32_t value) = 0;
     virtual void process(float* left, float* right, int numSamples) = 0;
 };
+#include "NamCoreAdapter.hpp"
 
 class BypassEffectDSP : public IZoomEffectDSP {
 public:
@@ -51,9 +53,14 @@ public:
         std::string ename = toUpperStr(meta.effectName);
 
         fHasAmpOrDrive = (ename.find("FD ") != std::string::npos ||
+                          ename.find("UK ") != std::string::npos ||
+                          ename.find("VX ") != std::string::npos ||
+                          ename.find("OR ") != std::string::npos ||
                           ename.find("VIBRO") != std::string::npos ||
                           ename.find("AMP") != std::string::npos ||
+                          ename.find("PRE") != std::string::npos ||
                           ename.find("DRIVE") != std::string::npos ||
+                          ename.find("DRV") != std::string::npos ||
                           ename.find("DIST") != std::string::npos ||
                           ename.find("FUZZ") != std::string::npos ||
                           ename.find("MUFF") != std::string::npos ||
@@ -62,13 +69,22 @@ public:
                           ename.find("BOOST") != std::string::npos ||
                           ename.find("SQUEAK") != std::string::npos ||
                           ename.find("BG ") != std::string::npos ||
+                          ename.find("BGN") != std::string::npos ||
                           ename.find("MS ") != std::string::npos ||
                           ename.find("TW ") != std::string::npos ||
                           ename.find("DZ ") != std::string::npos ||
                           ename.find("MATCH") != std::string::npos ||
-                          ename.find("HW ") != std::string::npos);
-        fIsHiGain = (ename.find("7TH") != std::string::npos || ename.find("HEAVEN") != std::string::npos || ename.find("RECT") != std::string::npos || ename.find("DZ") != std::string::npos || ename.find("ALIEN") != std::string::npos || ename.find("REVO") != std::string::npos || ename.find("METAL") != std::string::npos || ename.find("5150") != std::string::npos || ename.find("BG ") != std::string::npos || ename.find("MS ") != std::string::npos || ename.find("KRANK") != std::string::npos || ename.find("ENGL") != std::string::npos || ename.find("KRAMP") != std::string::npos || ename.find("XTC") != std::string::npos || ename.find("BOG") != std::string::npos || ename.find("TREAD") != std::string::npos);
-        fHasGate = (ename.find("ZNR") != std::string::npos || ename.find("GATE") != std::string::npos || ename.find("NOISE") != std::string::npos);
+                          ename.find("CAROL") != std::string::npos ||
+                          ename.find("SUPRO") != std::string::npos ||
+                          ename.find("HIWATT") != std::string::npos ||
+                          ename.find("HW ") != std::string::npos ||
+                          ename.find("SVT") != std::string::npos ||
+                          ename.find("B15") != std::string::npos ||
+                          ename.find("AG ") != std::string::npos ||
+                          ename.find("SM ") != std::string::npos ||
+                          ename.find("MB ") != std::string::npos ||
+                          ename.find("DARK") != std::string::npos);
+        fIsHiGain = (ename.find("7TH") != std::string::npos || ename.find("HEAVEN") != std::string::npos || ename.find("RECT") != std::string::npos || ename.find("DZ") != std::string::npos || ename.find("ALIEN") != std::string::npos || ename.find("REVO") != std::string::npos || ename.find("METAL") != std::string::npos || ename.find("5150") != std::string::npos || ename.find("BG ") != std::string::npos || ename.find("BGN") != std::string::npos || ename.find("MS ") != std::string::npos || ename.find("KRANK") != std::string::npos || ename.find("ENGL") != std::string::npos || ename.find("KRAMP") != std::string::npos || ename.find("XTC") != std::string::npos || ename.find("BOG") != std::string::npos || ename.find("TREAD") != std::string::npos || ename.find("OR ") != std::string::npos);
 
         fHasModulation = (ename.find("VIBR") != std::string::npos ||
                           ename.find("CHOR") != std::string::npos ||
@@ -79,6 +95,7 @@ public:
                           ename.find("CE-") != std::string::npos ||
                           ename.find("CLONE") != std::string::npos);
 
+        fHasGate = (ename.find("ZNR") != std::string::npos || ename.find("GATE") != std::string::npos || ename.find("NOISE") != std::string::npos);
         fHasDelay = (ename.find("DELAY") != std::string::npos || ename.find("ECHO") != std::string::npos || ename.find("TAPE") != std::string::npos);
         fHasReverb = (ename.find("CHAMB") != std::string::npos || ename.find("CHURCH") != std::string::npos || ename.find("ARENA") != std::string::npos || ename.find("CAVE") != std::string::npos || ename.find("AIR") != std::string::npos || ename.find("EARLY") != std::string::npos || ename.find("TILED") != std::string::npos || ename.find("MODRV") != std::string::npos || ename.find("SPACE") != std::string::npos ||
                            ename.find("ECHO") != std::string::npos ||
@@ -89,6 +106,7 @@ public:
                            ename.find("PLATE") != std::string::npos ||
                            ename.find("HD ") != std::string::npos);
 
+        if (fHasGate) { fHasAmpOrDrive = false; fHasModulation = false; fHasDelay = false; fHasReverb = false; }
         fNormParams.fill(0.5f);
         for (size_t i = 0; i < meta.parameters.size() && i < 12; ++i) {
             std::string pname = toUpperStr(meta.parameters[i].name);
@@ -101,9 +119,9 @@ public:
                 pname.find("CHOIR") != std::string::npos || pname.find("PACE") != std::string::npos) {
                 fHasModulation = true;
             }
-            if (pname.find("TIME") != std::string::npos || pname.find("DECAY") != std::string::npos ||
+            if (!fHasGate && (pname.find("TIME") != std::string::npos || pname.find("DECAY") != std::string::npos ||
                 pname.find("F.B") != std::string::npos || pname.find("FB") != std::string::npos ||
-                pname.find("DWELL") != std::string::npos) {
+                pname.find("DWELL") != std::string::npos)) {
                 if (pname.find("DECAY")!=std::string::npos || pname.find("DWELL")!=std::string::npos || pname.find("PREDLY")!=std::string::npos) fHasReverb = true; else if (!fHasReverb) fHasDelay = true;
             }
         }
@@ -141,12 +159,12 @@ public:
     void process(float* left, float* right, int frames) override {
         float* chans[2] = { left, right };
 
-        const float preGain = fHasAmpOrDrive ? (1.0f + fDrive * 12.0f + fTube * 6.0f) : (1.0f + fDrive * 2.0f);
-        const float asymBias = 0.08f + fTube * 0.22f;
-        const float toneCut = clampVal(0.06f + fTone * 0.65f, 0.03f, 0.85f);
-        const float lowCoeff = clampVal(240.0f * 6.283185f / fSr, 0.005f, 0.4f);
-        const float midCoeff = clampVal(1200.0f * 6.283185f / fSr, 0.02f, 0.7f);
-        const float cabLpCoeff = clampVal(4200.0f * 6.283185f / fSr, 0.1f, 0.85f);
+        const float preGain = fHasAmpOrDrive ? (2.2f + std::pow(fDrive, 1.35f) * 26.0f + fTube * 8.0f) : (1.0f + fDrive * 2.0f);
+        const float asymBias = 0.06f + fTube * 0.24f;
+        const float toneCut = clampVal(0.08f + fTone * 0.68f, 0.04f, 0.88f);
+        const float lowCoeff = clampVal(220.0f * 6.283185f / fSr, 0.005f, 0.4f);
+        const float midCoeff = clampVal(1150.0f * 6.283185f / fSr, 0.02f, 0.7f);
+        const float cabLpCoeff = clampVal(6500.0f * 6.283185f / fSr, 0.15f, 0.92f);
         const float cabHpCoeff = clampVal(85.0f * 6.283185f / fSr, 0.002f, 0.1f);
 
         const float lfoHz = 0.25f + fModRate * 8.5f;
@@ -163,7 +181,7 @@ public:
         const int combLenR[4] = { std::max(64, std::min(2040, (int)(1139*srScale))), std::max(64, std::min(2040, (int)(1211*srScale))), std::max(64, std::min(2040, (int)(1300*srScale))), std::max(64, std::min(2040, (int)(1379*srScale))) };
         const int apLenL[2] = { std::max(32, std::min(600, (int)(556*srScale))), std::max(32, std::min(600, (int)(441*srScale))) };
         const int apLenR[2] = { std::max(32, std::min(600, (int)(579*srScale))), std::max(32, std::min(600, (int)(464*srScale))) };
-        const float outGain = fLevel * 1.8f;
+        const float outGain = fHasGate ? 1.0f : (fLevel * 1.8f);
 
         for (int i = 0; i < frames; ++i) {
             // --- V4 LO-FI ENGINE (PRO) ---
@@ -209,30 +227,43 @@ public:
 
                 // 0. Noise Gate (ZNR)
                 if (fHasGate) {
-                    float thresh = fGateThresh * fGateThresh * 0.22f;
-                    // fast release
+                    float thresh = (fGateThresh <= 0.005f) ? 0.0f : (0.00015f + std::pow(fGateThresh, 2.2f) * 0.16f);
                     float envIn = std::fabs(x);
-                    fGateEnv[c] = std::max(envIn, fGateEnv[c] * 0.999f);
-                    if (fGateEnv[c] < thresh) { float fade = fGateEnv[c] / thresh; x *= fade * fade * fade; }
+                    float relMs = 8.0f + fGateDecay * 420.0f;
+                    float relCoeff = std::exp(-1000.0f / (relMs * fSr));
+                    if (envIn > fGateEnv[c]) fGateEnv[c] = envIn;
+                    else fGateEnv[c] = envIn + relCoeff * (fGateEnv[c] - envIn);
+                    float targetGain = 1.0f;
+                    if (thresh > 0.0f && fGateEnv[c] < thresh) {
+                        float ratio = fGateEnv[c] / thresh;
+                        targetGain = ratio * ratio * ratio * ratio;
+                    }
+                    float smoothCoeff = (targetGain > fGateGain[c]) ? 0.04f : (1.0f - relCoeff);
+                    fGateGain[c] += smoothCoeff * (targetGain - fGateGain[c]);
+                    x *= fGateGain[c];
                 }
 
-                // 1. Erősítő / Csöves telítés / Drive szekció
+                // 1. Erosito / Csoves telites / Drive szekcio (dinamikatartomany-megorzo fokozatok)
                 if (fHasAmpOrDrive) {
+                    float hpf = x - fEnv[c]; // Pre-amp feszesito melyvagas
+                    fEnv[c] += (fIsHiGain ? 0.14f : 0.07f) * hpf;
+                    x = hpf;
+
                     if (fIsHiGain) {
-                        x *= (preGain * 6.5f); // Hi-Gain belső boost
-                        float hpf = x - fEnv[c]; // Bass-cut a feszességhez
-                        fEnv[c] += 0.18f * hpf;
-                        x = hpf;
-                        x = std::tanh(x * 2.5f); // 1. fokozat
-                        x = std::tanh(x * (1.0f + fDrive * 6.0f)); // 2. fokozat
-                        x = std::atan(x * (1.5f + fDrive * 3.0f)) * 0.6366f; // 3. fokozat
+                        float stageGain = preGain * (1.8f + fDrive * 2.6f);
+                        x *= stageGain;
+                        float b1 = x + asymBias * 0.6f;
+                        x = std::tanh(b1 * (1.1f + fDrive * 1.4f)) - std::tanh(asymBias * 0.6f);
+                        x = std::tanh(x * (1.1f + fDrive * 2.8f));
+                        x = std::atan(x * (1.1f + fTube * 1.6f)) * 0.72f;
                     } else {
-                        x *= preGain;
-                        float biased = x + asymBias;
-                        x = std::tanh(biased * (1.0f + fTube * 1.2f)) - std::tanh(asymBias);
-                        if (fDrive > 0.35f) {
-                            x = std::atan(x * (1.2f + fDrive * 2.0f)) * (2.0f / 3.14159f);
-                        }
+                        x *= (preGain * 1.35f);
+                        float dynBias = asymBias * (0.5f + 0.5f * std::min(1.0f, std::fabs(x)));
+                        float biased = x + dynBias;
+                        float s1 = std::tanh(biased * (0.85f + fDrive * 1.65f + fTube * 0.75f)) - std::tanh(dynBias);
+                        float s2 = std::atan(s1 * (1.0f + fDrive * 1.8f)) * 0.76f;
+                        float blend = clampVal(fDrive * 1.15f, 0.0f, 1.0f);
+                        x = s1 * (1.0f - blend) + s2 * blend;
                     }
                 }
 
@@ -416,7 +447,7 @@ private:
     float fDrive = 0.5f, fTube = 0.4f, fLevel = 0.7f, fTone = 0.65f;
     float fBass = 0.5f, fMid = 0.5f, fTreble = 0.5f;
     float fModDepth = 0.0f, fModRate = 0.4f;
-    float fGateThresh = 0.0f, fGateDecay = 0.5f, fGateEnv[2]{};
+    float fGateThresh = 0.0f, fGateDecay = 0.5f, fGateEnv[2]{}, fGateGain[2]{1.0f, 1.0f};
     float fDelayTime = 0.3f, fDelayFb = 0.3f, fWetMix = 0.5f;
 
     float fDelayL[kDelayBufSize]{}, fDelayR[kDelayBufSize]{};
@@ -435,8 +466,12 @@ struct ZoomSlot {
     std::unique_ptr<IZoomEffectDSP> dsp = std::unique_ptr<IZoomEffectDSP>(new BypassEffectDSP());
 };
 
+#include "ZoomDynamicsEQAdapter.inc"
+#include "ZoomFilterAdapter.inc"
 #include "ZoomModulationAdapter.inc"
 #include "ZoomDelayAdapter.inc"
+#include "ZoomReverbAdapter.inc"
+#include "ZoomDriveAmpAdapter.inc"
 
 class ZoomRackEngine {
 public:
@@ -447,6 +482,7 @@ public:
     }
 
     void prepare(double sampleRate) {
+        std::lock_guard<std::mutex> lock(fSlotMutex);
         fSampleRate = sampleRate;
         fCab.prepare(sampleRate);
         for (auto& slot : fSlots) {
@@ -455,6 +491,8 @@ public:
     }
 
     void clearSlot(int slotIndex) {
+        if (slotIndex < 0 || slotIndex >= kMaxSlots) return;
+        std::lock_guard<std::mutex> lock(fSlotMutex);
         if (slotIndex < 0 || slotIndex >= kMaxSlots) return;
         auto& slot = fSlots[slotIndex];
         slot.enabled = false;
@@ -471,9 +509,32 @@ public:
             clearSlot(slotIndex);
             return true;
         }
-
         ZdlEffectMetadata meta = ZdlParser::parseFile(zdlPath);
         if (!meta.valid) return false;
+        double srCopy = fSampleRate;
+        if (meta.version == "NAM") {
+            auto namDsp = std::make_unique<ZdlNamCoreAdapterDSP>();
+            if (!namDsp->loadNam(zdlPath, srCopy)) return false;
+            std::vector<int32_t> vals(meta.parameters.size());
+            for (size_t i = 0; i < meta.parameters.size(); ++i) {
+                vals[i] = meta.parameters[i].defaultVal;
+                namDsp->setParameter(static_cast<int>(i), vals[i]);
+            }
+            std::lock_guard<std::mutex> lock(fSlotMutex);
+            auto& slot = fSlots[slotIndex];
+            slot.zdlPath = zdlPath;
+            slot.metadata = std::move(meta);
+            slot.enabled = true;
+            slot.currentValues = std::move(vals);
+            slot.dsp = std::move(namDsp);
+            return true;
+        }
+        if (slotIndex < 0 || slotIndex >= kMaxSlots) return false;
+        if (zdlPath.empty()) {
+            clearSlot(slotIndex);
+            return true;
+        }
+
 
         std::string uName = meta.effectName;
         for (auto& c : uName) c = std::toupper(static_cast<unsigned char>(c));
@@ -484,10 +545,23 @@ public:
         slot.enabled  = true;
         std::string enCmp = meta.effectName;
         for(auto& c: enCmp) c = std::toupper(static_cast<unsigned char>(c));
-        if (enCmp.find("CHORUS")!=std::string::npos || enCmp.find("CHOR")!=std::string::npos || enCmp.find("CHRS")!=std::string::npos || (enCmp.find("CHO")!=std::string::npos && enCmp.find("ECHO")==std::string::npos) || enCmp.find("MIRAGECH")!=std::string::npos || enCmp.find("CRN_")!=std::string::npos || enCmp.find("CLONE")!=std::string::npos || enCmp.find("FLANG")!=std::string::npos || enCmp.find("FLNGR")!=std::string::npos || enCmp.find("FLG")!=std::string::npos || enCmp.find("PHAS")!=std::string::npos || enCmp.find("PHS")!=std::string::npos || (enCmp.find("TREM")!=std::string::npos && enCmp.find("DLY")==std::string::npos && enCmp.find("DELAY")==std::string::npos) || enCmp.find("TRM")!=std::string::npos || enCmp.find("VIBR")!=std::string::npos) {
-            slot.dsp = std::unique_ptr<IZoomEffectDSP>(new ZdlModulationAdapterDSP(meta));
-        } else if (enCmp.find("DELAY")!=std::string::npos || enCmp.find("DLY")!=std::string::npos || enCmp.find("ANLG")!=std::string::npos || enCmp.find("REV")!=std::string::npos || enCmp.find("RVRS")!=std::string::npos || enCmp.find("DUAL")!=std::string::npos || enCmp.find("DYNA")!=std::string::npos || enCmp.find("ICE")!=std::string::npos || enCmp.find("TGHLDDLY")!=std::string::npos || enCmp.find("TGHLDDLY")!=std::string::npos || enCmp.find("DLY")!=std::string::npos || enCmp.find("ANLG")!=std::string::npos || enCmp.find("ECHO")!=std::string::npos || enCmp.find("TAPE")!=std::string::npos) {
+        auto hasKey = [](const std::string& hay, std::initializer_list<const char*> keys) {
+            for (const char* k : keys) if (hay.find(k) != std::string::npos) return true;
+            return false;
+        };
+        bool isRevName = hasKey(enCmp, {"REVERB", "REV", "ARENA", "HALL", "ROOM", "PLATE", "SPRING", "CAVE", "CHURCH", "CLOSET", "AMBI", "EARLY", "TINY", "AIR", "SHIM", "SPC", "SPACE", "HOLE", "PARTIC", "HOLY", "CHORAL", "GALAC", "HYDRA", "STASIS"}) && !hasKey(enCmp, {"RVRS", "REVERSE DLY", "REVDLY", "REV DLY"});
+        if (isRevName) {
+            slot.dsp = std::unique_ptr<IZoomEffectDSP>(new ZdlReverbAdapterDSP(meta));
+        } else if (hasKey(enCmp, {"DELAY", "DLY", "ECHO", "TAPE", "ANLG", "RVRS", "DUAL", "DYNA", "ICE", "TGHLDDLY", "MULTI", "PING", "SLAP"})) {
             slot.dsp = std::unique_ptr<IZoomEffectDSP>(new ZdlDelayAdapterDSP(meta));
+        } else if (hasKey(enCmp, {"ZNR", "GATE", "NOISE", "COMP", "LIMIT", "LIM", "OPT", "160", "BLACK", "GRAY", "RED", "SLOW", "GEQ", "GE7", "GE1U", "PEQ", "PARA", "GRAPHIC", "EXCIT", "HIGHEQ", "LOWEQ"})) {
+            slot.dsp = std::unique_ptr<IZoomEffectDSP>(new ZdlDynamicsEQAdapterDSP(meta));
+        } else if (hasKey(enCmp, {"WAH", "AUTO", "ENV", "CRY", "SYNTLK", "TALK", "PPD", "PEDAL", "DJF", "COMB", "SEQ", "RNDM", "RANDOM", "STEP", "6BAND", "FILTER", "FLTR"})) {
+            slot.dsp = std::unique_ptr<IZoomEffectDSP>(new ZdlFilterAdapterDSP(meta));
+        } else if (hasKey(enCmp, {"CHORUS", "CHOR", "CHRS", "MIRAGECH", "CRN_", "CLONE", "FLANG", "FLNGR", "FLG", "PHAS", "PHS", "TRM", "VIBR", "ROTARY", "DETUNE", "PITCH", "OCT", "HARM", "RING"}) || (enCmp.find("CHO")!=std::string::npos && enCmp.find("ECHO")==std::string::npos) || (enCmp.find("TREM")!=std::string::npos && enCmp.find("DLY")==std::string::npos && enCmp.find("DELAY")==std::string::npos)) {
+            slot.dsp = std::unique_ptr<IZoomEffectDSP>(new ZdlModulationAdapterDSP(meta));
+        } else if (hasKey(enCmp, {"_ST", "DRVST", "ORGST", "7HEVN", "7TH", "DZ", "RECT", "RCTOR", "KRMPS", "KRAMP", "REDLM", "POLEX", "VELVT", "MUDDY", "XTSBL", "BGMK", "BGN", "MS800", "MS45", "JTM", "MS1959", "MS ", "ORG120", "OR ", "HW100", "HIWATT", "UK30", "VX ", "MACH30", "MATCH", "FD", "TW ", "VIBRO", "SVT", "B15", "AG ", "SM ", "MB ", "DARK", "AMP", "DRV", "DRIVE", "DIST", "METAL", "FUZZ", "MUFF", "SLAM", "KLON", "CENTA", "SCREAM", "TS", "OD", "OVERDRIVE", "BOOST", "SQUEAK", "RAT", "CAB"})) {
+            slot.dsp = std::unique_ptr<IZoomEffectDSP>(new ZdlDriveAmpAdapterDSP(meta, zdlPath));
         } else {
             slot.dsp = std::unique_ptr<IZoomEffectDSP>(new UniversalZdlDSP(meta));
         }
@@ -514,6 +588,8 @@ public:
 
     void setSlotParameter(int slotIndex, int paramIndex, int32_t value) {
         if (slotIndex < 0 || slotIndex >= kMaxSlots) return;
+        std::lock_guard<std::mutex> lock(fSlotMutex);
+        if (slotIndex < 0 || slotIndex >= kMaxSlots) return;
         auto& slot = fSlots[slotIndex];
         if (paramIndex < 0 || paramIndex >= static_cast<int>(slot.currentValues.size())) return;
 
@@ -525,11 +601,14 @@ public:
 
     void setSlotEnabled(int slotIndex, bool enabled) {
         if (slotIndex >= 0 && slotIndex < kMaxSlots) {
+            std::lock_guard<std::mutex> lock(fSlotMutex);
             fSlots[slotIndex].enabled = enabled;
         }
     }
 
     void processBlock(float* left, float* right, int numSamples, bool dualMode = false, float abMix0to100 = 50.0f) {
+        std::unique_lock<std::mutex> lock(fSlotMutex, std::try_to_lock);
+        if (!lock.owns_lock()) return;
         if (!dualMode) {
             for (auto& slot : fSlots) {
                 if (slot.enabled && slot.dsp) slot.dsp->process(left, right, numSamples);
@@ -571,6 +650,7 @@ public:
     const ZoomSlot& getSlot(int slotIndex) const { return fSlots[slotIndex]; }
 
 private:
+    mutable std::mutex fSlotMutex;
     double fSampleRate = 44100.0;
     QuadIrCabEngine fCab;
     std::array<ZoomSlot, kMaxSlots> fSlots;

@@ -441,9 +441,9 @@ protected:
             drawTuner(18.0f, 205.0f, w - 36.0f, h - 225.0f);
             return;
         }
+        drawFineTuneBar(w, h);
         if (fCabEditMode) {
             drawQuadCabPanel(18.0f, 196.0f, w - 36.0f, h - 240.0f, learnTarget);
-            drawFineTuneBar(w, h);
             return;
         }
         const float startY = 205.0f;
@@ -745,6 +745,7 @@ protected:
             const float py = startY + p * rowH;
             if (hitTest(mx, my, 170.0f, py, 470.0f, 20.0f)) {
                 fDraggingParam = static_cast<int>(p);
+                fFocusedParam = static_cast<int>(1 + fSelectedSlot * kParamsPerSlot + 1 + p);
                 updateSliderFromMouse(mx);
                 return true;
             }
@@ -956,6 +957,14 @@ private:
         else if (idx >= kParamCabParams && idx < kParamCabParams + 16) {
             static const char* kN[4] = {"LVL", "PAN", "HP", "LP"}; uint32_t sub = idx - kParamCabParams;
             std::snprintf(title, 64, "IR %c %s: %s (%.1f%%)", 'A' + (sub / 4), kN[sub % 4], vstr, val);
+        } else if (idx >= 1 && idx < kSlotParamsCount) {
+            uint32_t s = (idx - 1) / kParamsPerSlot;
+            uint32_t p = ((idx - 1) % kParamsPerSlot);
+            if (p >= 1 && fSlotMeta[s].valid && (p - 1) < fSlotMeta[s].parameters.size()) {
+                std::snprintf(title, 64, "SLOT %u - %s: %.1f%%", s + 1, fSlotMeta[s].parameters[p - 1].name.c_str(), val);
+            } else {
+                std::snprintf(title, 64, "SLOT %u PARAM: %.1f%%", s + 1, val);
+            }
         } else std::snprintf(title, 64, "PARAM: %s", vstr);
         fontSize(11.5f); fillColor(Color(255, 220, 110)); textAlign(ALIGN_LEFT | ALIGN_MIDDLE); text(28.0f, by + 16.0f, title, nullptr);
         float sx = 250.0f, sw = 450.0f, r = std::max(0.0f, std::min(1.0f, val / 100.0f));
